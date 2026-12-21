@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # pylint: disable=missing-module-docstring, missing-class-docstring
-import hashlib
 import html
 import json
 import re
@@ -9,6 +8,7 @@ from datetime import datetime
 
 from flask_babel import gettext
 from searx import get_setting
+from searx.quick_answer import sign_request
 from searx.plugins import Plugin, PluginInfo
 from searx.result_types import LegacyResult
 
@@ -142,34 +142,19 @@ CORE BEHAVIOR & GUIDELINES:
         if not is_overview_eligible(raw_query, trigger_mode):
             return
 
-        # Resolve selected provider
+        # Only the admin may choose provider and model: everybody else uses the
+        # server defaults (preferences are plain cookies anyone can set).
         providers_cfg = qa_cfg.get("providers", {})
         default_provider = qa_cfg.get("default_provider", "omniroute_local")
-        selected_provider_id = (
-            request.preferences.get_value("quick_answer_provider") or default_provider
-        )
-
-        # Check if provider exists in config or in custom providers
-        provider_info = providers_cfg.get(selected_provider_id)
-        if not provider_info:
-            custom_providers_raw = (
-                request.preferences.get_value("quick_answer_custom_providers") or "{}"
-            )
-            try:
-                custom_providers = json.loads(custom_providers_raw)
-                provider_info = custom_providers.get(selected_provider_id)
-            except Exception:
-                provider_info = None
-
-        if not provider_info:
-            selected_provider_id = default_provider
-            provider_info = providers_cfg.get(default_provider, {})
-
-        # Resolve model
+        selected_provider_id, selected_model = default_provider, ""
+        if request.preferences.is_quick_answer_admin():
+            selected_provider_id = request.preferences.get_value("quick_answer_provider") or default_provider
+            selected_model = request.preferences.get_value("quick_answer_model")
+        if selected_provider_id not in providers_cfg:
+            selected_provider_id, selected_model = default_provider, ""
+        provider_info = providers_cfg.get(selected_provider_id, {})
         selected_model = (
-            request.preferences.get_value("quick_answer_model")
-            or provider_info.get("default_model")
-            or qa_cfg.get("default_model", "demigod-flash")
+            selected_model or provider_info.get("default_model") or qa_cfg.get("default_model", "demigod-flash")
         )
 
         # Take top 6 results for optimal balance of relevance, speed, and token size
@@ -186,9 +171,17 @@ CORE BEHAVIOR & GUIDELINES:
             for i, source in enumerate(sources)
         }
 
-        query_hash = hashlib.sha256(
-            f"{selected_provider_id}:{selected_model}:{raw_query}".encode("utf-8")
-        ).hexdigest()
+        client_config = {
+            "token": sign_request(
+                {
+                    "system": system_prompt,
+                    "user": user_prompt,
+                    "provider": selected_provider_id,
+                    "model": selected_model,
+                }
+            ),
+            "referenceMap": reference_map,
+        }
 
         search.result_container.infoboxes.append(
             LegacyResult(
@@ -196,7 +189,8 @@ CORE BEHAVIOR & GUIDELINES:
                 "infobox": gettext("AI Overview"),
                 "id": "quick_answer",
                 "content": f"""
-            <div class="quick-answer-card google-overview-card" id="quick-answer-card" data-status="pending">
+            <div class="quick-answer-card google-overview-card" id="quick-answer-card" data-status="pending"
+                 data-config="{html.escape(json.dumps(client_config))}">
               <div class="quick-answer-header">
                 <div class="quick-answer-title-group">
                   <span class="quick-answer-sparkle-icon" aria-hidden="true">
@@ -238,16 +232,6 @@ CORE BEHAVIOR & GUIDELINES:
                 A IA generativa é experimental. As informações podem variar.
               </div>
             </div>
-            <script>
-              window.quickAnswerConfig = {{
-                systemPrompt: {json.dumps(system_prompt)},
-                userPrompt: {json.dumps(user_prompt)},
-                provider: {json.dumps(selected_provider_id)},
-                model: {json.dumps(selected_model)},
-                referenceMap: {json.dumps(reference_map)},
-                queryHash: {json.dumps(query_hash)}
-              }};
-            </script>
             """,
             }
             )

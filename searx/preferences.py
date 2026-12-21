@@ -3,6 +3,7 @@
 
 # pylint: disable=useless-object-inheritance
 
+import hmac
 import os
 import typing as t
 
@@ -514,16 +515,12 @@ class Preferences:
                 locked="quick_answer_provider" in self.cfg.lock,
             ),
             'quick_answer_model': StringSetting(
-                get_setting("quick_answer.default_model", ""),
+                "",
                 locked="quick_answer_model" in self.cfg.lock,
             ),
             'quick_answer_admin_token': StringSetting(
                 "",
                 locked="quick_answer_admin_token" in self.cfg.lock,
-            ),
-            'quick_answer_custom_providers': StringSetting(
-                "",
-                locked="quick_answer_custom_providers" in self.cfg.lock,
             ),
         }
 
@@ -536,7 +533,8 @@ class Preferences:
         """Return preferences as URL parameters"""
         settings_kv = {}
         for k, v in self.key_value_settings.items():
-            if v.locked:
+            # secrets must not end up in URLs
+            if v.locked or k == "quick_answer_admin_token":
                 continue
             if isinstance(v, MultipleChoiceSetting):
                 settings_kv[k] = ','.join(v.get_value())
@@ -639,11 +637,12 @@ class Preferences:
         return valid
 
     def is_quick_answer_admin(self) -> bool:
-        """Returns True if the current user has administrative rights over Quick Answer settings."""
+        """Returns True if the current user has administrative rights over Quick Answer settings.
+        Without a configured ``admin_token`` nobody is admin."""
         qa_cfg = get_setting("quick_answer") or {}
         admin_token = qa_cfg.get("admin_token") or os.environ.get("SEARXNG_QUICK_ANSWER_ADMIN_TOKEN")
         if not admin_token:
-            return True
-        user_token = self.get_value("quick_answer_admin_token")
-        return bool(user_token and user_token.strip() == str(admin_token).strip())
+            return False
+        user_token = self.get_value("quick_answer_admin_token") or ""
+        return hmac.compare_digest(user_token.strip().encode(), str(admin_token).strip().encode())
 

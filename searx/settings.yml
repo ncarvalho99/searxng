@@ -3573,7 +3573,8 @@ default_doi_resolver: 'oadoi.org'
 quick_answer:
   active: true
   trigger_mode: "auto"  # "auto" (Google AI Overview style), "question_only" (ending with ?), or "always"
-  admin_token: ""  # When set, managing providers and keys requires this token
+  admin_token: ""  # Required to manage providers, models and keys (empty: nobody can)
+  keys_file: ""  # JSON file, writable by SearXNG, for API keys entered in /preferences
   hide_from_normal_users: false  # If true, normal users do not see the Quick Answer preferences group
   default_provider: "omniroute_local"
   default_model: "demigod-flash"
@@ -3590,6 +3591,14 @@ quick_answer:
       api_key: ""
       default_model: "demigod-flash"
       description: "Gateway OmniRoute externo (https://omniroute.nclabs.dev)"
+    opencode_go:
+      name: "OpenCode Go"
+      endpoint: "https://opencode.ai/zen/go/v1/chat/completions"
+      api_key: ""
+      default_model: "deepseek-v4.1-flash"
+      session_header: "x-opencode-session"
+      max_tokens: 4000  # reasoning tokens count against this limit
+      description: "OpenCode Go subscription"
     openrouter:
       name: "OpenRouter"
       endpoint: "https://openrouter.ai/api/v1/chat/completions"

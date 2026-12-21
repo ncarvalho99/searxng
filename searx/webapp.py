@@ -31,6 +31,7 @@ from whitenoise import WhiteNoise
 from whitenoise.base import Headers
 
 import flask
+from curl_cffi import requests as curl_requests
 
 from flask import (
     Flask,
@@ -115,6 +116,7 @@ from searx.locales import (
 # renaming names from searx imports ...
 from searx.autocomplete import search_autocomplete, backends as autocomplete_backends
 from searx import favicons
+from searx import quick_answer as qa
 
 from searx.valkeydb import initialize as valkey_initialize
 from searx.sxng_locales import sxng_locales
@@ -1334,7 +1336,7 @@ def config():
     )
 
 
-# User-scoped cache for quick answer responses
+# Cache for quick answer responses
 quick_answer_cache: dict[str, dict[str, typing.Any]] = {}
 quick_answer_cache_max_keys = 1000
 quick_answer_cache_expiry = timedelta(minutes=60)
@@ -1342,84 +1344,36 @@ quick_answer_cache_expiry = timedelta(minutes=60)
 
 @app.route("/quick_answer", methods=["POST"])
 def quick_answer():
-    """Endpoint to handle LLM streaming requests for Quick Answer."""
-    data = sxng_request.get_json(silent=True)
-    if not data:
-        return "Invalid JSON data", 400
+    """Stream the LLM answer of a request signed by the quick_answer plugin."""
+    data = sxng_request.get_json(silent=True) or {}
+    req = qa.verify_request(data.get("token"))
+    if req is None:
+        return "Invalid or expired request", 403
 
-    user = data.get("user")
-    system = data.get("system")
-    if not user or not system:
-        return "Missing required user or system prompt", 400
-
-    qa_cfg = get_setting("quick_answer") or {}
-    server_providers = qa_cfg.get("providers", {})
-    default_provider_id = qa_cfg.get("default_provider", "omniroute_local")
-
-    provider_id = data.get("provider") or default_provider_id
-    model = data.get("model")
-
-    # Check custom providers sent by admin
-    custom_providers = data.get("custom_providers") or {}
-    provider_info = None
-
-    if provider_id in server_providers:
-        provider_info = server_providers[provider_id]
-        endpoint = provider_info.get("endpoint")
-        api_key = provider_info.get("api_key") or os.environ.get("OMNIROUTE_API_KEY", "")
-        if not model:
-            model = provider_info.get("default_model") or qa_cfg.get("default_model", "auto/best-chat")
-    elif provider_id in custom_providers:
-        provider_info = custom_providers[provider_id]
-        endpoint = provider_info.get("endpoint")
-        api_key = provider_info.get("api_key", "")
-        if not model:
-            model = provider_info.get("default_model") or qa_cfg.get("default_model", "auto/best-chat")
-    else:
-        # Fallback to default server provider
-        provider_id = default_provider_id
-        provider_info = server_providers.get(provider_id, {})
-        endpoint = provider_info.get("endpoint")
-        api_key = provider_info.get("api_key") or os.environ.get("OMNIROUTE_API_KEY", "")
-        if not model:
-            model = provider_info.get("default_model") or qa_cfg.get("default_model", "auto/best-chat")
-
-    if not endpoint:
+    provider_id, model = req["provider"], req["model"]
+    provider = qa.providers().get(provider_id)
+    if not provider or not provider.get("endpoint"):
         return "No valid AI provider endpoint configured", 500
 
-    # Prune expired cache keys
     now = datetime.now()
-    expired_keys = [
-        k for k, v in quick_answer_cache.items()
-        if now - v["timestamp"] >= quick_answer_cache_expiry
-    ]
-    for k in expired_keys:
-        del quick_answer_cache[k]
+    for k in [k for k, v in quick_answer_cache.items() if now - v["timestamp"] >= quick_answer_cache_expiry]:
+        quick_answer_cache.pop(k, None)
+    while len(quick_answer_cache) >= quick_answer_cache_max_keys:
+        quick_answer_cache.pop(next(iter(quick_answer_cache)), None)
 
-    if len(quick_answer_cache) >= quick_answer_cache_max_keys:
-        sorted_keys = sorted(quick_answer_cache.keys(), key=lambda k: quick_answer_cache[k]["timestamp"])
-        for k in sorted_keys[: len(quick_answer_cache) - quick_answer_cache_max_keys + 1]:
-            del quick_answer_cache[k]
+    query_hash = hashlib.sha256(f"{provider_id}:{model}:{req['user']}:{req['system']}".encode("utf-8")).hexdigest()
+    if query_hash in quick_answer_cache:
+        return Response(quick_answer_cache[query_hash]["content"], mimetype="text/plain; charset=utf-8")
 
-    query_hash = hashlib.sha256(f"{provider_id}:{model}:{user}:{system}".encode("utf-8")).hexdigest()
-    cached_response = quick_answer_cache.get(query_hash)
-    if cached_response and datetime.now() - cached_response["timestamp"] < quick_answer_cache_expiry:
-        return Response(cached_response["content"], mimetype="text/html; charset=utf-8")
-
-    headers = {
-        "Content-Type": "application/json",
-        "Accept": "text/event-stream",
-    }
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-
+    endpoint = provider["endpoint"]
+    headers = dict(qa.headers(provider_id), Accept="text/event-stream")
     payload = {
         "model": model,
         "messages": [
-            {"role": "system", "content": system},
-            {"role": "user", "content": user},
+            {"role": "system", "content": req["system"]},
+            {"role": "user", "content": req["user"]},
         ],
-        "max_tokens": data.get("max_tokens", 800),
+        "max_tokens": provider.get("max_tokens", 800),
         "stream": True,
     }
 
@@ -1427,135 +1381,99 @@ def quick_answer():
         content_buffer = []
         resp = None
         try:
-            from curl_cffi import requests
-            resp = requests.post(
-                endpoint,
-                headers=headers,
-                json=payload,
-                stream=True,
-                timeout=60,
-            )
+            resp = curl_requests.post(endpoint, headers=headers, json=payload, stream=True, timeout=60)
             if resp.status_code != 200:
-                err_msg = f"Erro no provedor de IA ({resp.status_code}): {resp.text[:300]}"
-                yield err_msg
+                logger.warning("quick_answer: provider %s returned %s", provider_id, resp.status_code)
+                yield f"Erro no provedor de IA ({resp.status_code})"
                 return
 
             for raw_line in resp.iter_lines():
-                if not raw_line:
-                    continue
-                line = raw_line.decode("utf-8", errors="replace").strip() if isinstance(raw_line, bytes) else raw_line.strip()
+                line = raw_line.decode("utf-8", errors="replace").strip()
                 if not line.startswith("data:"):
                     continue
                 data_str = line[5:].strip()
                 if data_str == "[DONE]":
                     break
                 try:
-                    chunk_json = json.loads(data_str)
-                    choices = chunk_json.get("choices")
-                    if choices and len(choices) > 0:
-                        delta = choices[0].get("delta", {})
-                        content = delta.get("content", "")
-                        if content:
-                            content_buffer.append(content)
-                            yield content
-                except json.JSONDecodeError:
+                    content = json.loads(data_str)["choices"][0]["delta"].get("content")
+                except (ValueError, LookupError, TypeError, AttributeError):
                     continue
-                except Exception:
-                    continue
+                if content:
+                    content_buffer.append(content)
+                    yield content
 
-            full_text = "".join(content_buffer)
-            if full_text and not full_text.startswith("Erro"):
-                quick_answer_cache[query_hash] = {
-                    "content": full_text,
-                    "timestamp": datetime.now(),
-                }
-        except Exception as exc:
+            if content_buffer:
+                quick_answer_cache[query_hash] = {"content": "".join(content_buffer), "timestamp": datetime.now()}
+        except Exception:  # pylint: disable=broad-except
             logger.exception("quick_answer streaming error")
-            yield f"Erro ao comunicar com o provedor de IA: {str(exc)}"
+            yield "Erro ao comunicar com o provedor de IA"
         finally:
             if resp is not None:
-                try:
-                    resp.close()
-                except Exception:
-                    pass
+                resp.close()
 
-    response = Response(stream_response(), mimetype="text/event-stream; charset=utf-8")
+    response = Response(stream_response(), mimetype="text/plain; charset=utf-8")
     response.headers["Cache-Control"] = "no-cache, no-transform"
     response.headers["X-Accel-Buffering"] = "no"
-    response.headers["Connection"] = "keep-alive"
     return response
 
 
-@app.route("/quick_answer/providers", methods=["GET"])
-def quick_answer_providers():
-    """Return public list of configured AI providers (without secrets)."""
-    qa_cfg = get_setting("quick_answer") or {}
-    providers = qa_cfg.get("providers", {})
-    result = []
-    for pid, pdata in providers.items():
-        result.append({
-            "id": pid,
-            "name": pdata.get("name", pid),
-            "endpoint": pdata.get("endpoint", ""),
-            "default_model": pdata.get("default_model", ""),
-            "description": pdata.get("description", ""),
-            "has_key": bool(pdata.get("api_key")),
-        })
-    return jsonify({
-        "default_provider": qa_cfg.get("default_provider", "omniroute_local"),
-        "default_model": qa_cfg.get("default_model", "auto/best-chat"),
-        "providers": result,
-    })
+def _quick_answer_admin_data() -> "tuple[dict[str, typing.Any], str]":
+    """JSON body and provider ID of an admin request.  Only a JSON content type
+    is accepted: a cross-site HTML form can't send it."""
+    if not sxng_request.preferences.is_quick_answer_admin():
+        flask.abort(403)
+    data = sxng_request.get_json(silent=True)
+    if not isinstance(data, dict) or data.get("provider_id") not in qa.providers():
+        flask.abort(400)
+    return data, data["provider_id"]
+
+
+@app.route("/quick_answer/key", methods=["POST"])
+def quick_answer_key():
+    """Store or remove the API key of a configured provider (admin only)."""
+    data, provider_id = _quick_answer_admin_data()
+    api_key = str(data.get("api_key") or "").strip()
+    if len(api_key) > 500 or not all("!" <= c <= "~" for c in api_key):
+        return jsonify({"error": "Chave inválida"}), 400
+    try:
+        qa.store_key(provider_id, api_key)
+    except (OSError, ValueError):
+        logger.exception("quick_answer: can't store API key")
+        return jsonify({"error": "Não foi possível salvar, verifique quick_answer.keys_file"}), 500
+    return jsonify({"message": "Chave salva" if api_key else "Chave removida"})
+
+
+@app.route("/quick_answer/models", methods=["POST"])
+def quick_answer_models():
+    """List the models offered by a provider (admin only)."""
+    _, provider_id = _quick_answer_admin_data()
+    try:
+        resp = curl_requests.get(qa.models_url(provider_id), headers=qa.headers(provider_id), timeout=20)
+        return jsonify({"models": sorted(m["id"] for m in resp.json()["data"])})
+    except Exception:  # pylint: disable=broad-except
+        logger.exception("quick_answer: can't list models")
+        return jsonify({"error": "Não foi possível listar os modelos"}), 502
 
 
 @app.route("/quick_answer/test", methods=["POST"])
 def quick_answer_test():
-    """Test connection to an AI provider (admin only)."""
-    if not sxng_request.preferences.is_quick_answer_admin():
-        return jsonify({"error": "Unauthorized"}), 403
-
-    data = sxng_request.get_json(silent=True) or {}
-    endpoint = data.get("endpoint")
-    api_key = data.get("api_key")
-    model = data.get("model") or "auto/best-chat"
-    provider_id = data.get("provider_id")
-
-    qa_cfg = get_setting("quick_answer") or {}
-    server_providers = qa_cfg.get("providers", {})
-
-    if provider_id and provider_id in server_providers:
-        sp = server_providers[provider_id]
-        endpoint = sp.get("endpoint")
-        api_key = api_key or sp.get("api_key") or os.environ.get("OMNIROUTE_API_KEY", "")
-        model = model or sp.get("default_model") or "auto/best-chat"
-
-    if not endpoint:
-        return jsonify({"error": "Endpoint is required"}), 400
-
-    headers = {"Content-Type": "application/json"}
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-
+    """Test the connection to a configured provider (admin only)."""
+    data, provider_id = _quick_answer_admin_data()
+    provider = qa.providers()[provider_id]
+    model = str(data.get("model") or provider.get("default_model") or "")
     try:
-        from curl_cffi import requests
-        resp = requests.post(
-            endpoint,
-            headers=headers,
-            json={
-                "model": model,
-                "messages": [{"role": "user", "content": "Ping"}],
-                "max_tokens": 5,
-            },
+        resp = curl_requests.post(
+            provider["endpoint"],
+            headers=qa.headers(provider_id),
+            json={"model": model, "messages": [{"role": "user", "content": "Ping"}], "max_tokens": 5},
             timeout=40,
         )
-        try:
-            if resp.status_code == 200:
-                return jsonify({"status": "ok", "message": "Conexão bem-sucedida!"})
-            return jsonify({"status": "error", "message": f"Status {resp.status_code}: {resp.text[:200]}"}), 400
-        finally:
-            resp.close()
-    except Exception as e:
-        return jsonify({"status": "error", "message": str(e)}), 500
+        if resp.status_code == 200:
+            return jsonify({"message": f"Conexão bem-sucedida ({model})"})
+        return jsonify({"error": f"Status {resp.status_code}: {resp.text[:200]}"}), 400
+    except Exception as e:  # pylint: disable=broad-except
+        logger.exception("quick_answer: connection test failed")
+        return jsonify({"error": str(e)[:200]}), 502
 
 
 @app.errorhandler(404)

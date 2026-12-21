@@ -1,23 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import DOMPurify from "dompurify";
 import renderMathInElement from "katex/contrib/auto-render";
 import "katex/dist/katex.min.css";
 import { marked } from "marked";
 import { Plugin } from "../Plugin.ts";
 
 interface QuickAnswerConfig {
-  systemPrompt: string;
-  userPrompt: string;
-  provider: string;
-  model: string;
+  token: string;
   referenceMap: Record<string, [string, string]>;
-  queryHash: string;
 }
 
-declare global {
-  interface Window {
-    quickAnswerConfig?: QuickAnswerConfig;
-  }
+// the answer is influenced by third party search results: never trust its HTML
+function sanitize(dirty: string): string {
+  return DOMPurify.sanitize(dirty, {
+    // biome-ignore lint/style/useNamingConvention: DOMPurify option names
+    ADD_ATTR: ["target"],
+    // biome-ignore lint/style/useNamingConvention: DOMPurify option names
+    FORBID_TAGS: ["img", "style", "form", "input", "button", "iframe", "video", "audio", "svg"],
+    // biome-ignore lint/style/useNamingConvention: DOMPurify option names
+    FORBID_ATTR: ["style", "id"]
+  });
+}
+
+function isWebUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url);
 }
 
 export default class QuickAnswer extends Plugin {
@@ -34,7 +41,8 @@ export default class QuickAnswer extends Plugin {
     const refListEl = document.getElementById("quick-answer-references-list");
     const copyBtnEl = document.getElementById("quick-answer-copy-btn");
 
-    const config = window.quickAnswerConfig;
+    const rawConfig = cardEl?.dataset.config;
+    const config = rawConfig ? (JSON.parse(rawConfig) as QuickAnswerConfig) : undefined;
     if (!cardEl || !bodyEl || !loadingEl || !refContainerEl || !refListEl || !config || !textEl) {
       return false;
     }
@@ -62,7 +70,7 @@ export default class QuickAnswer extends Plugin {
         }
 
         const chip = document.createElement("a");
-        chip.href = url;
+        chip.href = isWebUrl(url) ? url : "#";
         chip.className = "quick-answer-source-chip";
         chip.target = "_blank";
         chip.rel = "noopener noreferrer";
@@ -164,7 +172,7 @@ export default class QuickAnswer extends Plugin {
           const [url, title] = source;
           const escapedTitle = escapeHtml(title || url);
           links.push(
-            `<a href="${url}" class="quick-answer-inline-ref" target="_blank" rel="noopener noreferrer" title="${escapedTitle}">[${displayNum}]</a>`
+            `<a href="${isWebUrl(url) ? escapeHtml(url) : "#"}" class="quick-answer-inline-ref" target="_blank" rel="noopener noreferrer" title="${escapedTitle}">[${displayNum}]</a>`
           );
         }
         return links.length > 0 ? links.join(" ") : match;
@@ -177,13 +185,7 @@ export default class QuickAnswer extends Plugin {
         headers: {
           "Content-Type": "application/json"
         },
-        body: JSON.stringify({
-          system: safeConfig.systemPrompt,
-          user: safeConfig.userPrompt,
-          provider: safeConfig.provider,
-          model: safeConfig.model,
-          queryHash: safeConfig.queryHash
-        })
+        body: JSON.stringify({ token: safeConfig.token })
       });
 
       if (!response.ok || !response.body) {
@@ -211,7 +213,7 @@ export default class QuickAnswer extends Plugin {
         }
 
         const processed = replaceCitations(accumulatedText);
-        safeTextEl.innerHTML = marked.parse(processed) as string;
+        safeTextEl.innerHTML = sanitize(marked.parse(processed) as string);
 
         renderMathInElement(safeTextEl, {
           delimiters: [
@@ -224,7 +226,7 @@ export default class QuickAnswer extends Plugin {
 
       // Final render pass
       const finalProcessed = replaceCitations(accumulatedText);
-      safeTextEl.innerHTML = marked.parse(finalProcessed) as string;
+      safeTextEl.innerHTML = sanitize(marked.parse(finalProcessed) as string);
 
       renderMathInElement(safeTextEl, {
         delimiters: [

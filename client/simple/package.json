@@ -24,6 +24,7 @@
     "not dead"
   ],
   "dependencies": {
+    "dompurify": "^3.5.2",
     "ionicons": "^8.1.1",
     "katex": "^0.18.9",
     "marked": "^18.0.14",

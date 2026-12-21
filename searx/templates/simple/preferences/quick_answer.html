@@ -64,15 +64,30 @@
 </fieldset>
 
 <fieldset>
+  <legend id="pref_quick_answer_key">{{- _('Chave da API do provedor') -}}</legend>
+  <div class="value">
+    <input id="qa_api_key" aria-labelledby="pref_quick_answer_key" type="password"
+           autocomplete="new-password" spellcheck="false" placeholder="Cole a chave e clique em Salvar chave">
+    <button type="button" class="button" id="qa_btn_save_key">{{- _('Salvar chave') -}}</button>
+    <button type="button" class="button" id="qa_btn_remove_key">{{- _('Remover chave') -}}</button>
+    <span id="qa_key_result"></span>
+  </div>
+  <div class="description">
+    {{- _('A chave fica somente no servidor e nunca é devolvida ao navegador.') -}}
+  </div>
+</fieldset>
+
+<fieldset>
   <legend id="pref_quick_answer_model">{{- _('Modelo de IA') -}}</legend>
   <div class="value">
     <input name="quick_answer_model" aria-labelledby="pref_quick_answer_model" type="text"
            list="qa_model_suggestions"
            autocomplete="off" spellcheck="false" autocorrect="off"
-           placeholder="{{ qa_cfg.get('default_model', 'auto/best-chat') }}"
+           placeholder="Padrão do provedor"
            value='{{ preferences.get_value("quick_answer_model") }}'>
+    <button type="button" class="button" id="qa_btn_list_models">{{- _('Listar modelos') -}}</button>
     <datalist id="qa_model_suggestions">
-      <option value="auto/best-chat">auto/best-chat (Recomendado)</option>
+      <option value="auto/best-chat">auto/best-chat</option>
       <option value="auto/fast">auto/fast (Ultra-rápido)</option>
       <option value="auto/best-coding">auto/best-coding</option>
       <option value="demigod-flash">demigod-flash</option>
@@ -112,41 +127,46 @@
 </fieldset>
 
 <script>
-  document.getElementById('qa_btn_test_connection')?.addEventListener('click', async function() {
-    const statusEl = document.getElementById('qa_test_result');
-    const sel = document.getElementById('quick_answer_provider_select');
-    const providerId = sel ? sel.value : 'omniroute_local';
-    const modelInput = document.querySelector('input[name="quick_answer_model"]');
-    const model = modelInput ? modelInput.value : '';
+  (() => {
+    const provider = document.getElementById('quick_answer_provider_select');
+    const model = document.querySelector('input[name="quick_answer_model"]');
+    const keyInput = document.getElementById('qa_api_key');
 
-    if (statusEl) {
-      statusEl.textContent = 'Testando...';
-      statusEl.style.color = '#3b82f6';
-    }
-
-    try {
-      const resp = await fetch('/quick_answer/test', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ provider_id: providerId, model: model })
-      });
-      const data = await resp.json();
-      if (statusEl) {
-        if (resp.ok) {
-          statusEl.textContent = '✓ ' + (data.message || 'OK');
-          statusEl.style.color = '#10b981';
-        } else {
-          statusEl.textContent = '✗ ' + (data.message || data.error || 'Erro');
-          statusEl.style.color = '#ef4444';
-        }
-      }
-    } catch (err) {
-      if (statusEl) {
-        statusEl.textContent = '✗ Falha de rede: ' + err.message;
-        statusEl.style.color = '#ef4444';
+    async function call(action, statusId, extra) {
+      const status = document.getElementById(statusId);
+      status.textContent = '...';
+      try {
+        const resp = await fetch('/quick_answer/' + action, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ provider_id: provider.value, ...extra })
+        });
+        const data = await resp.json();
+        status.textContent = (resp.ok ? '✓ ' : '✗ ') + (data.message || data.error || `${data.models.length} modelos`);
+        return resp.ok ? data : null;
+      } catch (err) {
+        status.textContent = '✗ ' + err.message;
+        return null;
       }
     }
-  });
+
+    // the model of one provider is meaningless for another one
+    provider.addEventListener('change', () => { model.value = ''; });
+    document.getElementById('qa_btn_test_connection').addEventListener('click', () =>
+      call('test', 'qa_test_result', { model: model.value }));
+    document.getElementById('qa_btn_save_key').addEventListener('click', async () => {
+      if (keyInput.value && await call('key', 'qa_key_result', { api_key: keyInput.value })) keyInput.value = '';
+    });
+    document.getElementById('qa_btn_remove_key').addEventListener('click', () =>
+      call('key', 'qa_key_result', { api_key: '' }));
+    document.getElementById('qa_btn_list_models').addEventListener('click', async () => {
+      const data = await call('models', 'qa_test_result', {});
+      if (!data) return;
+      document.getElementById('qa_model_suggestions').replaceChildren(...data.models.map((id) => new Option(id, id)));
+      model.value = '';
+      model.focus();
+    });
+  })();
 </script>
 
 {%- else -%}
