@@ -28,7 +28,7 @@ import typing as t
 
 from urllib.parse import urlencode
 
-from searx.engines.brave import parse_video_result
+from searx.engines.brave import parse_search_result
 from searx.exceptions import SearxEngineAPIException
 from searx.result_types import EngineResults
 
@@ -51,6 +51,7 @@ api_key: str = ""
 categories = ["general", "web"]
 paging = True
 safesearch = True
+safesearch_map = {2: "strict", 1: "moderate", 0: "off"}
 time_range_support = True
 
 results_per_page: int = 20
@@ -84,13 +85,13 @@ def request(query: str, params: "OnlineParams") -> None:
     if params["time_range"]:
         search_args["time_range"] = time_range_map.get(params["time_range"])
 
-    # Apply SafeSearch if enabled
-    if params["safesearch"]:
-        search_args["safesearch"] = "strict"
+    # Apply SafeSearch
+    search_args["safesearch"] = safesearch_map.get(params["safesearch"], "off")
 
     params["url"] = f"{base_url}?{urlencode(search_args)}"
     params["headers"]["X-Subscription-Token"] = api_key
     params["headers"]["Accept"] = "application/json"
+    params["headers"]["Cache-Control"] = "no-cache"
 
 
 def response(resp: "SXNG_Response") -> EngineResults:
@@ -100,6 +101,6 @@ def response(resp: "SXNG_Response") -> EngineResults:
     res = EngineResults()
     results_json = (data.get("web") or {}).get("results", [])
     for result in results_json:
-        res.add(parse_video_result(result))
+        res.add(parse_search_result(result))
 
     return res

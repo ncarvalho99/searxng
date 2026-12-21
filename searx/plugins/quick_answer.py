@@ -10,6 +10,7 @@ from datetime import datetime
 from flask_babel import gettext
 from searx import get_setting
 from searx.plugins import Plugin, PluginInfo
+from searx.result_types import LegacyResult
 
 if t.TYPE_CHECKING:
     from searx.extended_types import SXNG_Request
@@ -190,6 +191,7 @@ CORE BEHAVIOR & GUIDELINES:
         ).hexdigest()
 
         search.result_container.infoboxes.append(
+            LegacyResult(
             {
                 "infobox": gettext("AI Overview"),
                 "id": "quick_answer",
@@ -248,4 +250,5 @@ CORE BEHAVIOR & GUIDELINES:
             </script>
             """,
             }
+            )
         )

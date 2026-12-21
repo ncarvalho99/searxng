@@ -152,14 +152,13 @@ class OnlineProcessor(EngineProcessor):
 
         # add Accept-Language header
         # https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Accept-Language
-
         if self.engine.send_accept_language_header:
+            accept_lang = "en-US,en;q=0.9"
             if search_query.locale:
                 _l = search_query.locale.language
-                _t = search_query.locale.territory or _l
-                headers["Accept-Language"] = f"{_l},{_l}-{_t};q=0.7,en;q=0.3"
-            else:
-                headers["Accept-Language"] = "en-US,en;q=0.9"
+                _t = search_query.locale.territory or _l.upper()
+                accept_lang = f"{_l}-{_t},{_l};q=0.9,en;q=0.8"
+            headers["Accept-Language"] = accept_lang
         self.logger.debug("HTTP Accept-Language: %s", headers.get("Accept-Language", ""))
 
         return params
@@ -174,7 +173,7 @@ class OnlineProcessor(EngineProcessor):
         }
         for key in ("curl_options", "impersonate", "default_headers"):
             if params.get(key) is not None:
-                request_args[key] = params[key]
+                request_args[key] = params.get(key)
 
         verify = params.get("verify")
         if verify is not None:
@@ -285,4 +284,4 @@ class OnlineProcessor(EngineProcessor):
             self.logger.debug(e.message)
         except Exception as e:  # pylint: disable=broad-except
             self.handle_exception(result_container, e)
-            self.logger.debug("exception : {0}".format(e))
+            self.logger.exception("exception : {0}".format(e))

@@ -185,7 +185,6 @@ from searx.utils import (
     eval_xpath_getindex,
     extr,
     extract_text,
-    gen_useragent,
 )
 
 if t.TYPE_CHECKING:
@@ -217,8 +216,6 @@ _CACHE: EngineCache = None  # pyright: ignore[reportAssignmentType]
 """Persistent (SQLite) key/value cache that deletes its values after ``expire``
 seconds."""
 
-_HTTP_User_Agent: str = gen_useragent()
-
 
 def get_cache() -> EngineCache:
     global _CACHE
@@ -229,7 +226,7 @@ def get_cache() -> EngineCache:
 
 def set_vqd(query: str | int, value: str, params: "OnlineParams") -> None:
     cache = get_cache()
-    key = cache.secret_hash(f"{query}//{params['headers']['User-Agent']}")
+    key = cache.secret_hash(f"{query}//{params.get('impersonate')}")
     cache.set(key=key, value=value, expire=3600)
 
 
@@ -237,14 +234,14 @@ def get_vqd(
     query: str,
     params: "OnlineParams",
 ) -> str:
-    """Returns the ``vqd`` value that fits to the *query* (and HTTP User-Agent_
-    header).
+    """Returns the ``vqd`` value that fits to the *query* (and the impersonate
+    mode).
 
     :param query: the query term
     :param params: request parameters
     """
     cache = get_cache()
-    key = cache.secret_hash(f"{query}//{params['headers']['User-Agent']}")
+    key = cache.secret_hash(f"{query}//{params.get('impersonate')}")
     value: str = cache.get(key=key) or ""
     if value:
         logger.debug("get_vqd: re-use cached value: %s", value)
@@ -375,22 +372,17 @@ def request(query: str, params: "OnlineParams") -> None:
     # HTTP headers
     # ============
 
-    headers = params["headers"]
-
-    # The vqd value is generated from the query and the UA header. To be able to
-    # reuse the vqd value, the UA header must be static.
-    headers["User-Agent"] = _HTTP_User_Agent
-
-    headers["Sec-Fetch-Dest"] = "document"
-    headers["Sec-Fetch-Mode"] = "navigate"
-    headers["Sec-Fetch-Site"] = "same-origin"
-    headers["Sec-Fetch-User"] = "?1"
-
-    headers["Referer"] = "https://html.duckduckgo.com/"
-
-    ui_lang = params["searxng_locale"]
-    if not headers.get("Accept-Language"):
-        headers["Accept-Language"] = f"{ui_lang},{ui_lang}-{ui_lang.upper()};q=0.7"
+    params["impersonate"] = "firefox"
+    params["headers"].update(
+        {
+            "Sec-Fetch-Dest": "document",
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Site": "same-origin",
+            "Sec-Fetch-User": "?1",
+            "Referer": ddg_url,
+            "Content-Type": "application/x-www-form-urlencoded",
+        }
+    )
 
     # DDG search form (POST data)
     # ===========================
@@ -448,9 +440,6 @@ def request(query: str, params: "OnlineParams") -> None:
         data["df"] = t_range
         params["cookies"]["df"] = t_range
 
-    params["headers"]["Content-Type"] = "application/x-www-form-urlencoded"
-    params["headers"]["Referer"] = ddg_url
-
     logger.debug("param headers: %s", params["headers"])
     logger.debug("param data: %s", params["data"])
     logger.debug("param cookies: %s", params["cookies"])
@@ -492,12 +481,15 @@ def response(resp: "SXNG_Response") -> EngineResults:
 
     # just select "web-result" and ignore results of class "result--ad result--ad--small"
     for div_result in eval_xpath(doc, '//div[@id="links"]/div[contains(@class, "web-result")]'):
+        url = eval_xpath_getindex(div_result, ".//h2/a/@href", 0, default=None)
+        if not url:
+            continue
         _title = eval_xpath(div_result, ".//h2/a")
         _content = eval_xpath_getindex(div_result, './/a[contains(@class, "result__snippet")]', 0, [])
         res.add(
             res.types.MainResult(
                 title=extract_text(_title) or "",
-                url=eval_xpath(div_result, ".//h2/a/@href")[0],
+                url=url,
                 content=extract_text(_content) or "",
             )
         )
@@ -510,12 +502,13 @@ def response(resp: "SXNG_Response") -> EngineResults:
         and "Your user agent:" not in zero_click
         and "URL Decoded:" not in zero_click
     ):
-        res.add(
-            res.types.Answer(
-                answer=zero_click,
-                url=eval_xpath_getindex(doc, '//div[@id="zero_click_abstract"]/a/@href', 0),
+        if zero_click_url := eval_xpath_getindex(doc, '//div[@id="zero_click_abstract"]/a/@href', 0, None):
+            res.add(
+                res.types.Answer(
+                    answer=zero_click,
+                    url=zero_click_url,
+                )
             )
-        )
     return res
 
 

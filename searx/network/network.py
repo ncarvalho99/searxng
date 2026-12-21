@@ -186,7 +186,7 @@ class Network:
             Network._TOR_CHECK_RESULT[proxies] = False
             return False
 
-        response = await client.get("https://check.torproject.org/api/ip", timeout=60)
+        response = await client.get("https://check.torproject.org/api/ip", timeout=10)
         result = bool(response.json()["IsTor"])
         Network._TOR_CHECK_RESULT[proxies] = result
         return result
@@ -273,6 +273,7 @@ class Network:
         was_disconnected = False
         do_raise_for_httperror = Network.extract_do_raise_for_httperror(kwargs)
         kwargs_clients = Network.extract_kwargs_clients(kwargs)
+        self._logger.debug("curl_cffi client: %s", kwargs_clients)
         while retries >= 0:  # pragma: no cover
             client = await self.get_client(**kwargs_clients)
             try:
@@ -408,14 +409,6 @@ def initialize(
     for engine_name, engine, network in iter_networks():
         if isinstance(network, str):
             NETWORKS[engine_name] = NETWORKS[network]
-
-    # the /image_proxy endpoint has a dedicated network.
-    # same parameters than the default network, but HTTP/2 is disabled.
-    # It decreases the CPU load average, and the total time is more or less the same
-    if 'image_proxy' not in NETWORKS:
-        image_proxy_params = default_params.copy()
-        image_proxy_params['enable_http2'] = False
-        NETWORKS['image_proxy'] = new_network(image_proxy_params, logger_name='image_proxy')
 
 
 @atexit.register

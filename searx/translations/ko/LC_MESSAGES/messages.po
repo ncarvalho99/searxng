@@ -23,8 +23,8 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2026-09-21 12:54+0000\n"
-"PO-Revision-Date: 2026-09-22 13:25+0000\n"
+"POT-Creation-Date: 2026-10-09 19:03+0000\n"
+"PO-Revision-Date: 2026-10-28 05:27+0000\n"
 "Last-Translator: lugged9922 <lugged9922@noreply.codeberg.org>\n"
 "Language: ko\n"
 "Language-Team: Korean <https://translate.codeberg.org/projects/searxng/"
@@ -34,7 +34,7 @@ msgstr ""
 "Content-Type: text/plain; charset=utf-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Generated-By: Babel 2.18.0\n"
-"X-Generator: Weblate 2026.9.1\n"
+"X-Generator: Weblate 2026.10.1\n"
 
 #. CONSTANT_NAMES['NO_SUBGROUPING']
 #: searx/searxng.msg
@@ -590,15 +590,107 @@ msgstr "소스"
 msgid "Error loading the next page"
 msgstr "다음 페이지를 로드하는 동안 오류가 발생했습니다"
 
-#: searx/webapp.py:478 searx/webapp.py:878
+#: searx/webapp.py:332
+msgid "close"
+msgstr "닫기"
+
+#: searx/webapp.py:333
+msgid "How to navigate SearXNG with hotkeys"
+msgstr "단축키로 SearXNG를 탐색하는 방법"
+
+#: searx/webapp.py:334
+msgid "Control"
+msgstr "제어"
+
+#: searx/webapp.py:335
+msgid "Results"
+msgstr "결과"
+
+#: searx/webapp.py:336
+msgid "Navigation"
+msgstr "탐색"
+
+#: searx/webapp.py:337
+msgid "Other"
+msgstr "기타"
+
+#: searx/webapp.py:338
+msgid "remove focus from the focused input"
+msgstr "입력란 포커스 해제"
+
+#: searx/webapp.py:339
+msgid "copy url of the selected result to the clipboard"
+msgstr "선택한 결과의 URL을 클립보드에 복사"
+
+#: searx/webapp.py:340
+msgid "toggle help window"
+msgstr "도움말 창 전환"
+
+#: searx/webapp.py:341
+msgid "focus on the search input"
+msgstr "검색창에 포커스"
+
+#: searx/webapp.py:342
+msgid "go to next page"
+msgstr "다음 페이지로"
+
+#: searx/webapp.py:343
+msgid "open search result"
+msgstr "검색 결과 열기"
+
+#: searx/webapp.py:344
+msgid "go to previous page"
+msgstr "이전 페이지로"
+
+#: searx/webapp.py:345
+msgid "reload page from the server"
+msgstr "서버에서 페이지 다시 불러오기"
+
+#: searx/webapp.py:346
+msgid "open the result in a new tab"
+msgstr "새 탭에서 결과 열기"
+
+#: searx/webapp.py:347
+msgid "select previous search result"
+msgstr "이전 검색 결과 선택"
+
+#: searx/webapp.py:348
+msgid "select next search result"
+msgstr "다음 검색 결과 선택"
+
+#: searx/webapp.py:349
+msgid "scroll one page up"
+msgstr "한 화면 위로 스크롤"
+
+#: searx/webapp.py:350
+msgid "scroll half a page down"
+msgstr "반 화면 아래로 스크롤"
+
+#: searx/webapp.py:351
+msgid "scroll one page down"
+msgstr "한 화면 아래로 스크롤"
+
+#: searx/webapp.py:352
+msgid "scroll to the top of the page"
+msgstr "맨 위로 스크"
+
+#: searx/webapp.py:353
+msgid "scroll half a page up"
+msgstr "반 화면 위로 스크롤"
+
+#: searx/webapp.py:354
+msgid "scroll to the bottom of the page"
+msgstr "맨 아래로 스크롤"
+
+#: searx/webapp.py:502 searx/webapp.py:902
 msgid "Invalid settings, please edit your preferences"
 msgstr "잘못된 설정입니다, 설정을 수정하세요"
 
-#: searx/webapp.py:494
+#: searx/webapp.py:518
 msgid "Invalid settings"
 msgstr "잘못된 설정"
 
-#: searx/webapp.py:570 searx/webapp.py:660
+#: searx/webapp.py:594 searx/webapp.py:684
 msgid "search error"
 msgstr "검색 오류"
 
@@ -801,11 +893,12 @@ msgid ""
 " page"
 msgstr "페이지 가장 밑으로 스크롤 시 자동으로 다음 페이지 로드하기"
 
-#: searx/plugins/oa_doi_rewrite.py:54
+#: searx/plugins/oa_doi_rewrite.py:55
 msgid "Open Access DOI rewrite"
 msgstr "오픈 액세스 DOI 재작성"
 
-#: searx/plugins/oa_doi_rewrite.py:55
+#: searx/plugins/oa_doi_rewrite.py:56
+#: searx/templates/simple/preferences/doi_resolver.html:15
 msgid ""
 "Avoid paywalls by redirecting to open-access versions of publications "
 "when available"
@@ -1413,17 +1506,9 @@ msgstr "(URL 제외하여) 설정 해시를 복사해 복원"
 msgid "Preferences hash"
 msgstr "설정 해시"
 
-#: searx/templates/simple/preferences/doi_resolver.html:1
-msgid "Digital Object Identifier (DOI)"
-msgstr "디지털 객체 식별자 (DOI)"
-
-#: searx/templates/simple/preferences/doi_resolver.html:6
-msgid "Open Access DOI resolver"
-msgstr "오픈 엑세스 DOI 리졸버"
-
-#: searx/templates/simple/preferences/doi_resolver.html:18
-msgid "Select service used by DOI rewrite"
-msgstr "DOI 재작성에 사용된 서비스 선택"
+#: searx/templates/simple/preferences/doi_resolver.html:2
+msgid "DOI Resolver"
+msgstr "DOI 리졸버"
 
 #: searx/templates/simple/preferences/engines.html:9
 msgid ""
@@ -2232,3 +2317,12 @@ msgstr "비디오 숨기기"
 
 #~ msgid "Engine"
 #~ msgstr "검색엔진"
+
+#~ msgid "Digital Object Identifier (DOI)"
+#~ msgstr "디지털 객체 식별자 (DOI)"
+
+#~ msgid "Open Access DOI resolver"
+#~ msgstr "오픈 엑세스 DOI 리졸버"
+
+#~ msgid "Select service used by DOI rewrite"
+#~ msgstr "DOI 재작성에 사용된 서비스 선택"
